@@ -1,0 +1,248 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Send, 
+  Bot, 
+  User, 
+  Trash2, 
+  Loader2, 
+  AlertCircle, 
+  ChevronDown,
+  Moon,
+  Sun,
+  Copy,
+  Check
+} from 'lucide-react';
+
+// Configuración de la API
+const API_KEY = ""; // El entorno proporciona la clave automáticamente
+const MODEL_NAME = "gemini-2.5-flash-preview-09-2025";
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${API_KEY}`;
+
+const App = () => {
+  const [messages, setMessages] = useState([
+    { role: 'assistant', content: '¡Hola! Soy tu asistente de IA. ¿En qué puedo ayudarte hoy?' }
+  ]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [error, setError] = useState(null);
+  const messagesEndRef = useRef(null);
+
+  // Desplazamiento automático al final de los mensajes
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isLoading]);
+
+  // Implementación de Exponential Backoff para la API
+  const fetchWithRetry = async (payload, retries = 5, backoff = 1000) => {
+    try {
+      const response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        if (retries > 0 && (response.status === 429 || response.status >= 500)) {
+          await new Promise(resolve => setTimeout(resolve, backoff));
+          return fetchWithRetry(payload, retries - 1, backoff * 2);
+        }
+        throw new Error(`Error de API: ${response.status}`);
+      }
+      return await response.json();
+    } catch (err) {
+      if (retries > 0) {
+        await new Promise(resolve => setTimeout(resolve, backoff));
+        return fetchWithRetry(payload, retries - 1, backoff * 2);
+      }
+      throw err;
+    }
+  };
+
+  const handleSendMessage = async (e) => {
+    e.preventDefault();
+    if (!input.trim() || isLoading) return;
+
+    const userMessage = { role: 'user', content: input };
+    setMessages(prev => [...prev, userMessage]);
+    setInput('');
+    setIsLoading(true);
+    setError(null);
+
+    // Preparar historial para Gemini (formato: user/model)
+    const history = messages.map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }]
+    }));
+    history.push({ role: 'user', parts: [{ text: input }] });
+
+    const payload = {
+      contents: history,
+      systemInstruction: {
+        parts: [{ text: "Eres un asistente de IA amable, útil y conciso. Responde siempre en español a menos que se te pida lo contrario." }]
+      }
+    };
+
+    try {
+      const data = await fetchWithRetry(payload);
+      const aiResponse = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      
+      if (aiResponse) {
+        setMessages(prev => [...prev, { role: 'assistant', content: aiResponse }]);
+      } else {
+        throw new Error("No se recibió respuesta del modelo.");
+      }
+    } catch (err) {
+      setError("Lo siento, hubo un problema al conectar con la IA. Por favor, inténtalo de nuevo.");
+      console.error(err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const clearChat = () => {
+    if (window.confirm("¿Estás seguro de que quieres borrar toda la conversación?")) {
+      setMessages([{ role: 'assistant', content: 'Chat reiniciado. ¿En qué puedo ayudarte?' }]);
+    }
+  };
+
+  return (
+    <div className={`flex flex-col h-screen transition-colors duration-300 ${isDarkMode ? 'bg-slate-900 text-slate-100' : 'bg-slate-50 text-slate-900'}`}>
+      
+      {/* Header */}
+      <header className={`px-6 py-4 flex items-center justify-between border-b ${isDarkMode ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-white'} backdrop-blur-md sticky top-0 z-10`}>
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-blue-600 rounded-lg">
+            <Bot size={24} className="text-white" />
+          </div>
+          <div>
+            <h1 className="font-bold text-lg leading-tight">Gemini AI</h1>
+            <div className="flex items-center gap-1.5">
+              <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+              <span className="text-xs opacity-70">En línea</span>
+            </div>
+          </div>
+        </div>
+        
+        <div className="flex items-center gap-2">
+          <button 
+            onClick={() => setIsDarkMode(!isDarkMode)}
+            className={`p-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}
+            title="Cambiar tema"
+          >
+            {isDarkMode ? <Sun size={20} /> : <Moon size={20} />}
+          </button>
+          <button 
+            onClick={clearChat}
+            className={`p-2 rounded-full transition-colors ${isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'} text-rose-500`}
+            title="Borrar chat"
+          >
+            <Trash2 size={20} />
+          </button>
+        </div>
+      </header>
+
+      {/* Chat Area */}
+      <main className="flex-1 overflow-y-auto p-4 space-y-6 md:p-8 lg:max-w-4xl lg:mx-auto w-full">
+        {messages.map((msg, index) => (
+          <div 
+            key={index} 
+            className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'} animate-in fade-in slide-in-from-bottom-2 duration-300`}
+          >
+            <div className={`flex max-w-[85%] gap-3 ${msg.role === 'user' ? 'flex-row-reverse' : ''}`}>
+              <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center mt-1 ${
+                msg.role === 'user' ? 'bg-blue-600' : 'bg-slate-700'
+              }`}>
+                {msg.role === 'user' ? <User size={16} className="text-white" /> : <Bot size={16} className="text-white" />}
+              </div>
+              
+              <div className={`relative px-4 py-3 rounded-2xl shadow-sm ${
+                msg.role === 'user' 
+                  ? 'bg-blue-600 text-white rounded-tr-none' 
+                  : (isDarkMode ? 'bg-slate-800 text-slate-100 rounded-tl-none border border-slate-700' : 'bg-white text-slate-800 rounded-tl-none border border-slate-200')
+              }`}>
+                <div className="text-sm whitespace-pre-wrap leading-relaxed">
+                  {msg.content}
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+
+        {isLoading && (
+          <div className="flex justify-start animate-pulse">
+            <div className="flex max-w-[85%] gap-3">
+              <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center">
+                <Bot size={16} className="text-white" />
+              </div>
+              <div className={`px-4 py-3 rounded-2xl rounded-tl-none ${isDarkMode ? 'bg-slate-800 border border-slate-700' : 'bg-white border border-slate-200'}`}>
+                <div className="flex gap-1 items-center h-5">
+                  <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
+                  <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
+                  <div className="w-1.5 h-1.5 bg-slate-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="flex justify-center">
+            <div className="flex items-center gap-2 px-4 py-2 bg-rose-500/10 border border-rose-500/20 text-rose-500 rounded-full text-sm">
+              <AlertCircle size={14} />
+              {error}
+            </div>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
+      </main>
+
+      {/* Input Area */}
+      <footer className={`p-4 border-t ${isDarkMode ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+        <div className="max-w-4xl mx-auto relative">
+          <form onSubmit={handleSendMessage} className="relative">
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSendMessage(e);
+                }
+              }}
+              placeholder="Escribe un mensaje..."
+              rows="1"
+              className={`w-full py-3 px-4 pr-12 rounded-2xl resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                isDarkMode 
+                  ? 'bg-slate-800 border-slate-700 text-slate-100 placeholder-slate-500' 
+                  : 'bg-slate-100 border-slate-200 text-slate-900 placeholder-slate-400'
+              } border`}
+              style={{ maxHeight: '200px' }}
+            />
+            <button
+              type="submit"
+              disabled={!input.trim() || isLoading}
+              className={`absolute right-2 bottom-2 p-2 rounded-xl transition-all ${
+                !input.trim() || isLoading 
+                  ? 'text-slate-500' 
+                  : 'bg-blue-600 text-white hover:bg-blue-700 shadow-lg shadow-blue-500/20 active:scale-95'
+              }`}
+            >
+              <Send size={18} />
+            </button>
+          </form>
+          <p className="text-[10px] text-center mt-2 opacity-50">
+            La IA puede cometer errores. Considera verificar la información importante.
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+};
+
+export default App;
+
